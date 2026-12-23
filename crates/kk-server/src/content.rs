@@ -267,6 +267,35 @@ async fn live_in_space(
     .await
 }
 
+/// Deepest allowed container chain above new custom content.
+const MAX_NESTING: i64 = 100;
+
+/// Rejects a container whose chain is a cycle or already `MAX_NESTING` levels deep.
+async fn check_nesting(tx: &mut sqlx::PgConnection, container: i64) -> Result<(), ApiError> {
+    // UNION (not ALL) plus the depth cap keep a corrupt cyclic chain from looping forever
+    let (levels, distinct): (i64, i64) = sqlx::query_as(
+        "WITH RECURSIVE a(id, parent_id, n) AS (SELECT id, parent_id, 1 FROM content WHERE id = $1 \
+         UNION SELECT c.id, c.parent_id, a.n + 1 FROM content c JOIN a ON c.id = a.parent_id WHERE a.n <= $2) \
+         SELECT count(*), count(DISTINCT id) FROM a",
+    )
+    .bind(container)
+    .bind(MAX_NESTING)
+    .fetch_one(tx)
+    .await
+    .map_err(|e| db_err(e, ""))?;
+    if levels != distinct {
+        return Err(ApiError::BadRequest(
+            "the container chain contains a cycle".into(),
+        ));
+    }
+    if levels >= MAX_NESTING {
+        return Err(ApiError::BadRequest(format!(
+            "content cannot be nested more than {MAX_NESTING} levels deep"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn create<const K: u8>(
     State(s): State<AppState>,
     Extension(user): Extension<UserId>,
@@ -313,6 +342,7 @@ pub async fn create<const K: u8>(
                     .visible(&s.db, c)
                     .await
                     .map_err(|_| ApiError::NotFound("container not found".into()))?;
+                check_nesting(&mut tx, c).await?;
                 (sp, Some(c))
             }
             _ => (parse_id(req.space_id.as_deref().unwrap_or_default())?, None),

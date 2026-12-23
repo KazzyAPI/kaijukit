@@ -2,12 +2,13 @@ import { Avatar, Button, EmptyState, Icon, Skeleton, Tabs, useToast } from '@kai
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
-import { errorTitle, lookupUsers, type Space } from '../api';
+import { errorTitle, type Space } from '../api';
 import { shortDate } from '../format';
-import { availablePermissions, grant, listGroups, revoke, spaceGrants, userName, type Grant, type Subject } from '../permApi';
+import { availablePermissions, grant, listGroups, revoke, spaceGrants, type Grant, type Subject } from '../permApi';
 import { QueryState } from '../QueryState';
 import { SubjectPicker } from '../SubjectPicker';
 import { TemplateManager } from '../Templates';
+import { useUserNames } from '../users';
 import { useWatch } from '../Watch';
 
 type Tab = 'details' | 'permissions' | 'templates';
@@ -74,14 +75,14 @@ function Permissions({ space }: { space: Space }) {
   const grants = useQuery({ queryKey: ['space-perms', space.id], queryFn: () => spaceGrants(space.id) });
   const groups = useQuery({ queryKey: ['groups'], queryFn: listGroups });
   const userIds = [...new Set((grants.data ?? []).filter((g) => g.principal.type === 'user').map((g) => g.principal.id))];
-  const users = useQuery({ queryKey: ['users', userIds], queryFn: () => lookupUsers(userIds), enabled: userIds.length > 0, retry: false });
+  const userName = useUserNames(userIds);
   const refresh = () => qc.invalidateQueries({ queryKey: ['space-perms', space.id] });
   const onError = (e: Error) => toast({ title: errorTitle(e, "Couldn't change the permission"), description: e.message, appearance: 'error' });
   const add = useMutation({ mutationFn: (v: { s: Subject; perm: string }) => grant(space.key, v.s, v.perm), onSuccess: refresh, onError });
   const remove = useMutation({ mutationFn: (g: Grant) => revoke(space.key, g.id), onSuccess: refresh, onError });
 
   const name = (kind: Subject['kind'], id: string) =>
-    (kind === 'group' ? groups.data?.find((g) => g.id === id)?.name : (() => { const u = users.data?.find((x) => x.accountId === id); return u && userName(u); })()) ?? `${kind === 'group' ? 'Group' : 'User'} ${id.slice(0, 8)}`;
+    kind === 'group' ? (groups.data?.find((g) => g.id === id)?.name ?? `Group ${id.slice(0, 8)}`) : userName(id);
   const subjects: Subject[] = [];
   for (const g of grants.data ?? []) {
     const s: Subject = { kind: g.principal.type, id: g.principal.id, name: name(g.principal.type, g.principal.id) };

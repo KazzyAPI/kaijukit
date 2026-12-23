@@ -102,6 +102,8 @@ function ancestors(p: Page): Page[] {
   return out;
 }
 
+const descendantsOf = (id: string): Page[] => pages.filter((p) => p.parentId === id && live(p)).flatMap((p) => [p, ...descendantsOf(p.id)]);
+
 function route(method: string, path: string, q: URLSearchParams, body: Record<string, any>): [number, unknown?] {
   let m: RegExpMatchArray | null;
   if (path === '/spaces' && method === 'GET') {
@@ -173,6 +175,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     const kids = pages.filter((p) => p.parentId === getPage(m![1]).id && live(p)).sort(byPos);
     return [200, paged(kids.map((p) => ({ id: p.id, status: 'current', title: p.title, type: 'page', spaceId: p.spaceId, childPosition: p.position })), q, path)];
   }
+  if ((m = path.match(/^\/pages\/(\d+)\/descendants$/)) && method === 'GET') return [200, paged(descendantsOf(getPage(m[1]).id).map((p) => ({ id: p.id, status: 'current', title: p.title, type: 'page', parentId: p.parentId })), q, path)];
   if ((m = path.match(/^\/pages\/(\d+)\/ancestors$/)) && method === 'GET') return [200, paged(ancestors(getPage(m[1])).map((p) => ({ id: p.id, type: 'page' })), q, path)];
   if ((m = path.match(/^\/pages\/(\d+)\/restriction-state$/)) && method === 'GET') { getPage(m[1]); return [200, { state: 'OPEN' }]; }
   if ((m = path.match(/^\/pages\/(\d+)\/versions$/)) && method === 'GET') return [200, paged([...getPage(m[1]).history].reverse(), q, path)];
@@ -264,6 +267,10 @@ function v1Json(url: URL, path: string): unknown {
   if (path === '/user/current') return { type: 'known', accountId: USER.id, accountType: 'standard', email: USER.email, publicName: 'Admin', displayName: 'Ada Admin' };
   const cql = url.searchParams.get('cql') ?? '';
   const term = /~ "((?:[^"\\]|\\.)*)"/.exec(cql)?.[1]?.toLowerCase() ?? '';
+  if (path === '/user/bulk') {
+    const ids = url.searchParams.getAll('accountId');
+    return { results: ids.filter((i) => i === USER.id).map((i) => ({ type: 'known', accountId: i, accountType: 'standard', email: USER.email, publicName: 'Admin', displayName: 'Ada Admin' })), start: 0, limit: ids.length, size: ids.length ? 1 : 0 };
+  }
   if (path === '/search/user') return { results: 'ada admin'.includes(term) ? [{ user: { accountId: USER.id, displayName: 'Ada Admin' } }] : [] };
   const hits = pages.filter((p) => live(p) && (p.title.toLowerCase().includes(term) || plainText(p.body).toLowerCase().includes(term)));
   return {
@@ -365,8 +372,15 @@ export function mockApi(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         const url = new URL(req.url ?? '/', 'http://x');
         const v1 = url.pathname.startsWith(V1 + '/') ? url.pathname.slice(V1.length) : '';
-        if (['/search', '/search/user', '/user/current'].includes(v1)) return send(res, 200, v1Json(url, v1));
+        if (['/search', '/search/user', '/user/current', '/user/bulk'].includes(v1)) return send(res, 200, v1Json(url, v1));
         if (url.pathname.startsWith(KK + '/')) return send(res, ...kkRoute(req.method ?? 'GET', url.pathname.slice(KK.length), url.searchParams));
+        const tree = url.pathname.match(/^\/wiki\/rest\/api\/content\/(\d+)\/pageTree$/);
+        if (tree && req.method === 'DELETE') {
+          const root = pages.find((p) => p.id === tree[1] && p.status !== 'trashed');
+          if (!root) return send(res, 404, { message: 'content not found' });
+          for (const p of [root, ...descendantsOf(root.id)]) p.status = 'trashed';
+          return send(res, 202, { id: nid(), links: { status: '/rest/api/longtask/1' } });
+        }
         if (url.pathname.startsWith(V1 + '/template') && (await templateApi(req, res, url))) return;
         if (url.pathname.startsWith(V1 + '/') && (await attachments(req, res, url.pathname.slice(V1.length)))) return;
         if (!url.pathname.startsWith(BASE + '/')) return next();

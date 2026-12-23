@@ -129,7 +129,11 @@ export const deleteFolder = (id: string) => request<void>('DELETE', `/folders/${
 export const pagesByTitle = (title: string, spaceId?: string) =>
   request<Paged<Page>>('GET', '/pages', { query: { title, limit: 250, 'space-id': spaceId } }).then((r) => r.results);
 export const currentUser = () => request<User>('GET', '/wiki/rest/api/user/current');
-export const lookupUsers = (accountIds: string[]) => request<{ results: User[] }>('POST', '/users-bulk', { body: { accountIds } }).then((r) => r.results);
+/** v1 bulk lookup: up to 100 ids per call, unknown ids are left out. */
+export const lookupUsers = async (accountIds: string[]): Promise<User[]> => {
+  const chunks = Array.from({ length: Math.ceil(accountIds.length / 100) }, (_, i) => accountIds.slice(i * 100, i * 100 + 100));
+  return (await Promise.all(chunks.map((c) => request<{ results: User[] }>('GET', '/wiki/rest/api/user/bulk', { query: { accountId: c } })))).flatMap((r) => r.results);
+};
 
 const V1 = '/wiki/rest/api';
 export const authedFetch = (url: string, init: RequestInit = {}) => fetch(url, { ...init, headers: { ...init.headers, Authorization: authHeader ?? '' } });
@@ -171,3 +175,9 @@ export function resolveMedia(a: MediaAttrs): Promise<string> {
 
 /** Toast title for a failed action: a 403 says so plainly instead of a generic failure. */
 export const errorTitle = (e: unknown, fallback: string) => (e instanceof ApiError && e.status === 403 ? "You don't have permission to do that" : fallback);
+
+/** Trashes a page and everything under it in one call (v1 pageTree; answers 202 with a finished long task). */
+export const deletePageTree = (id: string) => request<unknown>('DELETE', `/wiki/rest/api/content/${id}/pageTree`);
+/** Live descendants the caller can see, up to 250 (`more` when the list is cut off). */
+export const descendantCount = (id: string) =>
+  request<Paged<{ id: string }>>('GET', `/pages/${id}/descendants`, { query: { depth: 10, limit: 250 } }).then((r) => ({ count: r.results.length, more: !!r._links?.next }));

@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { childPages, deleteFolder, errorTitle, getAncestors, pagesByTitle, rootPages, type ChildPage, type Space } from './api';
 import { ContentIcon } from './ContentIcon';
 import { MoveDialog, useMove } from './MovePage';
+import { TrashDialog } from './TrashDialog';
 import { useDebounced } from './hooks';
 import { pageUrl } from './format';
 import { getJson, store } from './storage';
@@ -67,6 +68,7 @@ function TreeRows({ space, currentId }: { space: Space; currentId?: string }) {
   const qc = useQueryClient();
   const [moving, setMoving] = useState<ChildPage | null>(null);
   const [deleting, setDeleting] = useState<ChildPage | null>(null);
+  const [trashing, setTrashing] = useState<ChildPage | null>(null);
   const del = useMutation({
     mutationFn: (f: ChildPage) => deleteFolder(f.id),
     onSuccess: () => {
@@ -121,6 +123,7 @@ function TreeRows({ space, currentId }: { space: Space; currentId?: string }) {
           <>
             <MenuItem onSelect={() => navigate(`/wiki/spaces/${space.key}/pages/edit-v2/${p.id}`)}>Edit</MenuItem>
             <MenuItem onSelect={() => setMoving(p)}>Move</MenuItem>
+            <MenuItem danger onSelect={() => setTrashing(p)}>Move to trash</MenuItem>
             <MenuItem
               onSelect={() =>
                 void navigator.clipboard?.writeText(`${location.origin}${pageUrl(space.key, p.id, p.title)}`).then(
@@ -144,6 +147,16 @@ function TreeRows({ space, currentId }: { space: Space; currentId?: string }) {
   return (
     <>
     <MoveDialog page={moving} onClose={() => setMoving(null)} />
+    <TrashDialog
+      target={trashing}
+      onClose={() => setTrashing(null)}
+      onTrashed={() => {
+        // Leave a page that was just trashed (or whose parent was).
+        const gone = trashing?.id;
+        setTrashing(null);
+        if (gone && (gone === currentId || ancestors.data?.some((a) => a.id === gone))) navigate(`/wiki/spaces/${space.key}/overview`);
+      }}
+    />
     <Dialog
       open={!!deleting}
       onClose={() => setDeleting(null)}

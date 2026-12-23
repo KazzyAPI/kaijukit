@@ -16,7 +16,7 @@ use crate::{
     authz::Access,
     error::{db_err, R},
     http::{parse_attachment_id, parse_id, ts, JsonBody},
-    pages::{lock, put_version, NewVersion},
+    pages::{put_version, NewVersion},
     AppState,
 };
 
@@ -42,7 +42,15 @@ pub async fn move_page(
         return Err(ApiError::BadRequest("a page cannot be moved onto itself".into()).into());
     }
     let mut tx = s.db.begin().await?;
-    lock(&mut tx, id).await.map_err(|_| gone())?;
+    // any tree row moves (pages, folders, whiteboards, databases, embeds); blog posts have no tree
+    let locked: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM content WHERE id = $1 AND type IN {TREE} \
+         AND status IN ('current', 'draft', 'archived') FOR UPDATE"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    locked.ok_or_else(gone)?;
     let (space, parent): (i64, Option<i64>) = sqlx::query_as(
         "SELECT space_id, parent_id FROM content WHERE id = $1 AND status IN ('current', 'draft', 'archived')",
     )

@@ -1,14 +1,15 @@
-import { Avatar, Button, Dialog, EmptyState, Icon, IconButton, Lozenge, Menu, MenuItem, Skeleton, useToast } from '@kaijukit/ui';
+import { Avatar, Button, EmptyState, Icon, IconButton, Lozenge, Menu, MenuItem, Skeleton } from '@kaijukit/ui';
 import { parseAdf, wordCount } from '@kaijukit/editor/adf';
 import { AdfView } from '@kaijukit/editor/render';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import { deletePage, getAncestors, getPage, resolveMedia, type Kind, type Space } from '../api';
+import { getAncestors, getPage, resolveMedia, type Kind, type Space } from '../api';
 import { Attachments } from '../Attachments';
 import { FooterComments } from '../Comments';
 import { InlinePanel, isOpen, SelectionButton, useInlineComments, type Pending } from '../InlineComments';
 import { MoveDialog } from '../MovePage';
+import { TrashDialog } from '../TrashDialog';
 import { Labels } from '../Labels';
 import { LikeButton } from '../LikeButton';
 import { ContentIcon } from '../ContentIcon';
@@ -41,10 +42,7 @@ function PageView({ id, of = 'page', activity }: { id: string; of?: Kind; activi
   const space = useOutletContext<Space>();
   const blog = of === 'blogpost';
   const go = routes(of, space.key);
-  const noun = blog ? 'blog post' : 'page';
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const toast = useToast();
   const [confirm, setConfirm] = useState(false);
   const [moving, setMoving] = useState(false);
   const [params] = useSearchParams();
@@ -86,18 +84,6 @@ function PageView({ id, of = 'page', activity }: { id: string; of?: Kind; activi
   const author = p?.authorId ?? p?.version.authorId;
   const name = useUserNames([author, p?.version.authorId]);
   const copy = useCopyLink(p ? go.view(p.id, p.title) : '');
-  const del = useMutation({
-    mutationFn: () => deletePage(id, false, of),
-    onSuccess: () => {
-      for (const k of ['tree', 'blogs', 'recent']) void qc.invalidateQueries({ queryKey: [k] });
-      qc.removeQueries({ queryKey: ['page', id] });
-      setConfirm(false);
-      toast({ title: `${blog ? 'Blog post' : 'Page'} moved to trash`, appearance: 'success' });
-      navigate(`/wiki/spaces/${space.key}/overview`);
-    },
-    onError: (e) => toast({ title: `Couldn't delete the ${noun}`, description: e.message, appearance: 'error' }),
-  });
-
   return (
     <div className="kk-pane">
       <QueryState
@@ -182,19 +168,7 @@ function PageView({ id, of = 'page', activity }: { id: string; of?: Kind; activi
               </div>
               <SelectionButton root={docRef} onStart={startComment} />
               <MoveDialog page={moving ? p : null} onClose={() => setMoving(false)} />
-              <Dialog
-                open={confirm}
-                onClose={() => setConfirm(false)}
-                title={`Move ${noun} to trash?`}
-                footer={
-                  <>
-                    <Button onClick={() => setConfirm(false)}>Cancel</Button>
-                    <Button appearance="danger" loading={del.isPending} onClick={() => del.mutate()}>Move to trash</Button>
-                  </>
-                }
-              >
-                <p style={{ margin: 0 }}>"{p.title || 'Untitled'}" will be removed from the space.{blog ? '' : ' Its child pages go to the trash with it.'}</p>
-              </Dialog>
+              <TrashDialog target={confirm ? p : null} of={of} onClose={() => setConfirm(false)} onTrashed={() => navigate(`/wiki/spaces/${space.key}/overview`)} />
             </>
           );
         }}

@@ -267,3 +267,4 @@ li.kk-notif { flex-direction: row; align-items: center; justify-content: space-b
 .kk-tpl__opt { display: flex; gap: var(--kk-space-2); align-items: flex-start; padding: var(--kk-space-2); border: 1px solid var(--kk-border); border-radius: var(--kk-radius-sm); cursor: pointer; }
 .kk-tpl__opt:has(input:checked) { border-color: var(--kk-brand); background: var(--kk-surface-sunken); }
 .kk-tpl__opt input { margin-top: 3px; }
+.kk-restrict__inherit { margin: 0; font-size: var(--kk-font-size-sm, 13px); }

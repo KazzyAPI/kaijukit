@@ -84,6 +84,8 @@ export function RestrictionsEditor({ pageId }: { pageId: string }) {
             </div>
           );
         })}
+      {/* Stub: the server enforces restrictions on ancestor pages but no response says which ancestor restricts, so they can't be listed here. */}
+      <p className="kk-muted kk-restrict__inherit">Restrictions set on a parent page also apply to this page. This list shows only the ones set here.</p>
     </section>
   );
 }

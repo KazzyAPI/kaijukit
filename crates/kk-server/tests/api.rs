@@ -4337,3 +4337,137 @@ async fn watch_lists_and_page_tree_delete() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn custom_content_nesting_is_bounded_and_cycle_checked() {
+    let (app, db) = start_db().await;
+    let sp = space(&app, "NEST").await;
+    let mk = |parent: &str| {
+        json!({"type": "ex:node", "title": "n", "customContentId": parent,
+        "body": {"representation": "raw", "value": "x"}})
+    };
+    let root = call(
+        &app,
+        Method::POST,
+        "/custom-content",
+        Some(json!({"type": "ex:node", "title": "root",
+        "spaceId": sp["id"], "body": {"representation": "raw", "value": "x"}})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED);
+    let mut cur = root.json["id"].as_str().unwrap().to_string();
+    let first = cur.clone();
+    // the chain above a new child counts the container and its ancestors; 99 children fit under the root
+    for _ in 0..99 {
+        let r = call(&app, Method::POST, "/custom-content", Some(mk(&cur))).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+        cur = r.json["id"].as_str().unwrap().to_string();
+    }
+    let too = call(&app, Method::POST, "/custom-content", Some(mk(&cur))).await;
+    assert_eq!(too.status, StatusCode::BAD_REQUEST);
+    assert!(too.json["errors"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("levels"));
+    // a cycle (only reachable through corrupt data) is refused rather than looping
+    let (a, b) = (&first, &cur);
+    sqlx::query("UPDATE content SET parent_id = $1::bigint WHERE id = $2::bigint")
+        .bind(b)
+        .bind(a)
+        .execute(&db)
+        .await
+        .unwrap();
+    let cyc = call(&app, Method::POST, "/custom-content", Some(mk(b))).await;
+    assert_eq!(cyc.status, StatusCode::BAD_REQUEST);
+    assert!(cyc.json["errors"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("cycle"));
+}
+
+#[tokio::test]
+async fn v1_move_accepts_folders_and_other_tree_rows() {
+    let (app, _db) = start_db().await;
+    let sp = space(&app, "MVF").await;
+    let mk = |kind: &str, title: &str| {
+        let body = json!({"spaceId": sp["id"], "title": title});
+        (kind.to_string(), body)
+    };
+    let mut ids = vec![];
+    for (kind, title) in [
+        ("folders", "F1"),
+        ("folders", "F2"),
+        ("whiteboards", "W1"),
+        ("databases", "D1"),
+    ] {
+        let (k, b) = mk(kind, title);
+        let r = call(&app, Method::POST, &format!("/{k}"), Some(b)).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+        ids.push(r.json["id"].as_str().unwrap().to_string());
+    }
+    // folder under folder, whiteboard and database under the folder
+    for (moved, target) in [(&ids[1], &ids[0]), (&ids[2], &ids[1]), (&ids[3], &ids[1])] {
+        let r = v1(
+            &app,
+            Method::PUT,
+            &format!("/content/{moved}/move/append/{target}"),
+            None,
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+        assert_eq!(r.json["pageId"], moved.as_str());
+    }
+    let kids = get(&app, &format!("/folders/{}/direct-children", ids[1])).await;
+    assert_eq!(ids_of(&kids), [ids[2].as_str(), ids[3].as_str()]);
+    // before/after reorder works for them too
+    v1(
+        &app,
+        Method::PUT,
+        &format!("/content/{}/move/before/{}", ids[3], ids[2]),
+        None,
+    )
+    .await;
+    let kids = get(&app, &format!("/folders/{}/direct-children", ids[1])).await;
+    assert_eq!(ids_of(&kids), [ids[3].as_str(), ids[2].as_str()]);
+    // a folder cannot go below its own descendant
+    let cyc = v1(
+        &app,
+        Method::PUT,
+        &format!("/content/{}/move/append/{}", ids[0], ids[2]),
+        None,
+    )
+    .await;
+    assert_eq!(cyc.status, StatusCode::BAD_REQUEST);
+    // blog posts are not in the tree
+    let b = call(
+        &app,
+        Method::POST,
+        "/blogposts",
+        Some(
+            json!({"spaceId": sp["id"], "title": "B", "status": "current",
+        "body": {"representation": "storage", "value": "<p>x</p>"}}),
+        ),
+    )
+    .await;
+    let bid = b.json["id"].as_str().unwrap();
+    assert_eq!(
+        v1(
+            &app,
+            Method::PUT,
+            &format!("/content/{bid}/move/append/{}", ids[0]),
+            None
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn ids_of(r: &Res) -> Vec<&str> {
+    r.json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap())
+        .collect()
+}
